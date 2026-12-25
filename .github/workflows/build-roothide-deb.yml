@@ -12,41 +12,27 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Install dependencies
+      - name: Install RootHide Theos & Linux iOS Toolchain
+        env:
+          THEOS: ${{ runner.home }}/theos
+          DEBIAN_FRONTEND: noninteractive
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential fakeroot rsync curl git perl zip unzip xz-utils zstd libtinfo6
-
-      - name: Install RootHide Theos + Linux iOS Toolchain + iOS 16.5 SDK
-        run: |
-          git clone --recursive --depth 1 https://github.com/roothide/theos.git "$HOME/theos"
-          mkdir -p "$HOME/theos/toolchain" "$HOME/theos/sdks"
-
-          # Download latest official Theos Linux iOS cross-compilation toolchain
-          TOOLCHAIN_URL=$(curl -sSL https://api.github.com/repos/theos/theos/releases/latest \
-            | grep -oE 'https://[^"]+iOS-toolchain-linux[^"]+\.tar\.xz' | head -n 1)
-          if [ -z "$TOOLCHAIN_URL" ]; then
-            TOOLCHAIN_URL="https://github.com/sbingner/llvm-project/releases/download/v14.0.0-1/linux-ios-arm64e-clang-toolchain.tar.lzma"
-            curl -sSL "$TOOLCHAIN_URL" -o /tmp/toolchain.tar.lzma
-            mkdir -p "$HOME/theos/toolchain/linux/iphone"
-            tar --lzma -xf /tmp/toolchain.tar.lzma -C "$HOME/theos/toolchain/linux/iphone" --strip-components=1
-          else
-            curl -sSL "$TOOLCHAIN_URL" -o /tmp/toolchain.tar.xz
-            mkdir -p "$HOME/theos/toolchain/linux/iphone"
-            tar -xf /tmp/toolchain.tar.xz -C "$HOME/theos/toolchain/linux/iphone" --strip-components=1
-          fi
-
-          # Download iOS 16.5 SDK
-          curl -sSL https://github.com/theos/sdks/archive/refs/heads/master.tar.gz | tar -xz -C /tmp
-          cp -R /tmp/sdks-master/iPhoneOS16.5.sdk "$HOME/theos/sdks/"
+          sudo apt-get install -y build-essential fakeroot rsync curl git perl zip unzip xz-utils zstd libarchive-tools clang lld
+          curl -fsSL https://raw.githubusercontent.com/roothide/theos/master/bin/install-theos -o /tmp/install-theos
+          chmod +x /tmp/install-theos
+          yes "" | bash /tmp/install-theos || true
+          ls -la "$HOME/theos" || true
+          ls -la "$HOME/theos/sdks" || true
+          ls -la "$HOME/theos/toolchain/linux/iphone/bin" || true
 
       - name: Build ShopeeHunterRootHide (.deb)
         env:
           THEOS: ${{ runner.home }}/theos
-          PATH: ${{ runner.home }}/theos/toolchain/linux/iphone/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
         run: |
           make clean || true
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
+          ls -la packages/
 
       - name: Upload .deb Artifact
         uses: actions/upload-artifact@v4
