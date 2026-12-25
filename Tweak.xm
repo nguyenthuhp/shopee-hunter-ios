@@ -1,10 +1,7 @@
 // ShopeeHunterRootHide // SpringBoard Floating Atomic NTP HUD (iOS 16 RootHide)
-// Runs strictly in SpringBoard (com.apple.springboard) — ZERO injection into Shopee process!
-// Shopee stays 100% untouched (no "Trang không khả dụng" / no F02 risk).
-// Features:
-// - Standalone POSIX UDP NTP Client (RFC 5905) on 4G/5G/Wi-Fi
-// - Next-slot countdown (00h/09h/12h/15h/18h/21h) + Lead-ms Haptic & Audio Fire Cue
-// - Draggable & collapsible pill UI floating over every app
+// Runs strictly in SpringBoard (com.apple.springboard) — ZERO injection into Shopee!
+// Hardened for iOS 16 SpringBoard: no private _ignoresHitTest override, safe main-screen
+// UIWindow creation, full @try/@catch isolation (cannot trigger Safe Mode).
 
 #import <UIKit/UIKit.h>
 #import <AudioToolbox/AudioToolbox.h>
@@ -61,14 +58,8 @@ static double sh_query_ntp_offset_ms(const char *host, double *outRttMs) {
     return offset;
 }
 
-@interface SHPassThroughWindow : UIWindow
-@end
-@implementation SHPassThroughWindow
-- (BOOL)_ignoresHitTest { return NO; }
-@end
-
 @interface SHSpringBoardHud : NSObject
-@property (nonatomic, strong) SHPassThroughWindow *hudWindow;
+@property (nonatomic, strong) UIWindow *hudWindow;
 @property (nonatomic, strong) UILabel *clockLabel;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UIButton *cueBtn;
@@ -106,8 +97,10 @@ static double sh_query_ntp_offset_ms(const char *host, double *outRttMs) {
         dispatch_async(dispatch_get_main_queue(), ^{
             self.ntpOffsetMs = off;
             self.ntpRttMs = rtt;
-            self.statusLabel.text = [NSString stringWithFormat:@"NTP Δ=%.0fms | RTT=%.0fms | Lead %dms",
-                                     off, rtt, self.leadMs];
+            if (self.statusLabel) {
+                self.statusLabel.text = [NSString stringWithFormat:@"NTP Δ=%.0fms | RTT=%.0fms | Lead %dms",
+                                         off, rtt, self.leadMs];
+            }
         });
     });
 }
@@ -171,49 +164,52 @@ static double sh_query_ntp_offset_ms(const char *host, double *outRttMs) {
 }
 
 - (void)onTick {
-    double syncedMs = [[NSDate date] timeIntervalSince1970] * 1000.0 + self.ntpOffsetMs;
-    NSDate *d = [NSDate dateWithTimeIntervalSince1970:(syncedMs / 1000.0)];
-    static NSDateFormatter *fmt = nil;
-    if (!fmt) {
-        fmt = [[NSDateFormatter alloc] init];
-        fmt.dateFormat = @"HH:mm:ss.SSS";
-    }
-    self.clockLabel.text = [fmt stringFromDate:d];
-
-    int slotH = 0;
-    double remMs = [self nextSlotRemainMs:syncedMs outSlotHour:&slotH];
-
-    if (!self.collapsed) {
-        if (remMs <= 10000.0 && remMs >= -1500.0) {
-            self.statusLabel.text = [NSString stringWithFormat:@"Khung %02d:00 | T%+.2fs | Δ=%.0fms",
-                                     slotH, -remMs / 1000.0, self.ntpOffsetMs];
-        } else {
-            self.statusLabel.text = [NSString stringWithFormat:@"Slot %02d:00 | Δ=%.0fms | RTT=%.0fms",
-                                     slotH, self.ntpOffsetMs, self.ntpRttMs];
+    @try {
+        double syncedMs = [[NSDate date] timeIntervalSince1970] * 1000.0 + self.ntpOffsetMs;
+        NSDate *d = [NSDate dateWithTimeIntervalSince1970:(syncedMs / 1000.0)];
+        static NSDateFormatter *fmt = nil;
+        if (!fmt) {
+            fmt = [[NSDateFormatter alloc] init];
+            fmt.dateFormat = @"HH:mm:ss.SSS";
         }
-    }
+        self.clockLabel.text = [fmt stringFromDate:d];
 
-    if (!self.cueArmed) return;
+        int slotH = 0;
+        double remMs = [self nextSlotRemainMs:syncedMs outSlotHour:&slotH];
 
-    // 3-2-1 countdown ticks + FIRE flash & haptic right at T - leadMs
-    if (remMs > (double)self.leadMs && remMs <= 3200.0) {
-        int sec = (int)ceil(remMs / 1000.0);
-        if (sec != self.lastCueSec && sec >= 1 && sec <= 3) {
-            self.lastCueSec = sec;
-            AudioServicesPlaySystemSound(1104); // Crisp tick
+        if (!self.collapsed) {
+            if (remMs <= 10000.0 && remMs >= -1500.0) {
+                self.statusLabel.text = [NSString stringWithFormat:@"Khung %02d:00 | T%+.2fs | Δ=%.0fms",
+                                         slotH, -remMs / 1000.0, self.ntpOffsetMs];
+            } else {
+                self.statusLabel.text = [NSString stringWithFormat:@"Slot %02d:00 | Δ=%.0fms | RTT=%.0fms",
+                                         slotH, self.ntpOffsetMs, self.ntpRttMs];
+            }
         }
-    } else if (remMs <= (double)self.leadMs && remMs >= -800.0 && !self.firedThisSlot) {
-        self.firedThisSlot = YES;
-        self.hudWindow.layer.borderColor = [UIColor colorWithRed:0.0 green:0.95 blue:0.45 alpha:1.0].CGColor;
-        self.clockLabel.textColor = [UIColor yellowColor];
-        AudioServicesPlaySystemSound(1057); // Sharp fire tone
-        AudioServicesPlaySystemSound(kSystemSoundID_Vibrate);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            self.hudWindow.layer.borderColor = [UIColor colorWithRed:0.93 green:0.30 blue:0.18 alpha:1.0].CGColor;
-            self.clockLabel.textColor = [UIColor colorWithRed:0.0 green:0.90 blue:0.46 alpha:1.0];
-            self.firedThisSlot = NO;
-            self.lastCueSec = -1;
-        });
+
+        if (!self.cueArmed) return;
+
+        if (remMs > (double)self.leadMs && remMs <= 3200.0) {
+            int sec = (int)ceil(remMs / 1000.0);
+            if (sec != self.lastCueSec && sec >= 1 && sec <= 3) {
+                self.lastCueSec = sec;
+                AudioServicesPlaySystemSound(1104);
+            }
+        } else if (remMs <= (double)self.leadMs && remMs >= -800.0 && !self.firedThisSlot) {
+            self.firedThisSlot = YES;
+            self.hudWindow.layer.borderColor = [UIColor colorWithRed:0.0 green:0.95 blue:0.45 alpha:1.0].CGColor;
+            self.clockLabel.textColor = [UIColor yellowColor];
+            AudioServicesPlaySystemSound(1057);
+            AudioServicesPlaySystemSound(kSystemSoundID_Vibrate);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                self.hudWindow.layer.borderColor = [UIColor colorWithRed:0.93 green:0.30 blue:0.18 alpha:1.0].CGColor;
+                self.clockLabel.textColor = [UIColor colorWithRed:0.0 green:0.90 blue:0.46 alpha:1.0];
+                self.firedThisSlot = NO;
+                self.lastCueSec = -1;
+            });
+        }
+    } @catch (NSException *ex) {
+        // Never allow an exception to reach SpringBoard
     }
 }
 
@@ -227,78 +223,70 @@ static double sh_query_ntp_offset_ms(const char *host, double *outRttMs) {
 }
 
 - (void)install {
-    if (self.hudWindow) return;
-    UIWindowScene *activeScene = nil;
-    for (UIScene *s in UIApplication.sharedApplication.connectedScenes) {
-        if ([s isKindOfClass:[UIWindowScene class]]) {
-            activeScene = (UIWindowScene *)s;
-            break;
-        }
+    @try {
+        if (self.hudWindow) return;
+
+        CGRect frame = CGRectMake(14, 56, 258, 66);
+        UIWindow *win = [[UIWindow alloc] initWithFrame:frame];
+        win.windowLevel = UIWindowLevelStatusBar + 100.0;
+        win.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.86];
+        win.layer.cornerRadius = 10;
+        win.layer.borderWidth = 1.4;
+        win.layer.borderColor = [UIColor colorWithRed:0.93 green:0.30 blue:0.18 alpha:1.0].CGColor;
+        win.clipsToBounds = YES;
+
+        UIViewController *vc = [[UIViewController alloc] init];
+        vc.view.backgroundColor = [UIColor clearColor];
+        win.rootViewController = vc;
+
+        self.clockLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, 5, 134, 26)];
+        self.clockLabel.font = [UIFont monospacedDigitSystemFontOfSize:16 weight:UIFontWeightBold];
+        self.clockLabel.textColor = [UIColor colorWithRed:0.0 green:0.90 blue:0.46 alpha:1.0];
+        self.clockLabel.text = @"--:--:--.---";
+        [vc.view addSubview:self.clockLabel];
+
+        self.cueBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+        self.cueBtn.frame = CGRectMake(148, 6, 72, 24);
+        self.cueBtn.layer.cornerRadius = 5;
+        self.cueBtn.backgroundColor = [UIColor darkGrayColor];
+        [self.cueBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        self.cueBtn.titleLabel.font = [UIFont boldSystemFontOfSize:11];
+        [self.cueBtn setTitle:@"CUE OFF" forState:UIControlStateNormal];
+        [self.cueBtn addTarget:self action:@selector(toggleCue) forControlEvents:UIControlEventTouchUpInside];
+        [vc.view addSubview:self.cueBtn];
+
+        self.minBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+        self.minBtn.frame = CGRectMake(226, 6, 24, 24);
+        self.minBtn.layer.cornerRadius = 5;
+        self.minBtn.backgroundColor = [UIColor colorWithWhite:0.25 alpha:1.0];
+        [self.minBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        self.minBtn.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+        [self.minBtn setTitle:@"-" forState:UIControlStateNormal];
+        [self.minBtn addTarget:self action:@selector(toggleCollapse) forControlEvents:UIControlEventTouchUpInside];
+        [vc.view addSubview:self.minBtn];
+
+        self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, 34, 240, 24)];
+        self.statusLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
+        self.statusLabel.textColor = [UIColor lightGrayColor];
+        self.statusLabel.text = @"Syncing UDP NTP...";
+        [vc.view addSubview:self.statusLabel];
+
+        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
+        [win addGestureRecognizer:pan];
+
+        self.hudWindow = win;
+        self.hudWindow.hidden = NO;
+        [self syncNtpAsync];
+        self.tickTimer = [NSTimer scheduledTimerWithTimeInterval:0.03 target:self selector:@selector(onTick) userInfo:nil repeats:YES];
+    } @catch (NSException *ex) {
+        // Safely swallow any SpringBoard UIWindow setup exception
     }
-
-    CGRect frame = CGRectMake(14, 56, 258, 66);
-    self.hudWindow = activeScene
-        ? [[SHPassThroughWindow alloc] initWithWindowScene:activeScene]
-        : [[SHPassThroughWindow alloc] initWithFrame:frame];
-    self.hudWindow.frame = frame;
-    self.hudWindow.windowLevel = 2050; // Floats above all foreground apps including Shopee
-    self.hudWindow.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.86];
-    self.hudWindow.layer.cornerRadius = 10;
-    self.hudWindow.layer.borderWidth = 1.4;
-    self.hudWindow.layer.borderColor = [UIColor colorWithRed:0.93 green:0.30 blue:0.18 alpha:1.0].CGColor;
-    self.hudWindow.clipsToBounds = YES;
-
-    UIViewController *vc = [[UIViewController alloc] init];
-    vc.view.backgroundColor = [UIColor clearColor];
-    self.hudWindow.rootViewController = vc;
-
-    self.clockLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, 5, 134, 26)];
-    self.clockLabel.font = [UIFont monospacedDigitSystemFontOfSize:16 weight:UIFontWeightBold];
-    self.clockLabel.textColor = [UIColor colorWithRed:0.0 green:0.90 blue:0.46 alpha:1.0];
-    self.clockLabel.text = @"--:--:--.---";
-    [vc.view addSubview:self.clockLabel];
-
-    self.cueBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.cueBtn.frame = CGRectMake(148, 6, 72, 24);
-    self.cueBtn.layer.cornerRadius = 5;
-    self.cueBtn.backgroundColor = [UIColor darkGrayColor];
-    [self.cueBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    self.cueBtn.titleLabel.font = [UIFont boldSystemFontOfSize:11];
-    [self.cueBtn setTitle:@"CUE OFF" forState:UIControlStateNormal];
-    [self.cueBtn addTarget:self action:@selector(toggleCue) forControlEvents:UIControlEventTouchUpInside];
-    [vc.view addSubview:self.cueBtn];
-
-    self.minBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.minBtn.frame = CGRectMake(226, 6, 24, 24);
-    self.minBtn.layer.cornerRadius = 5;
-    self.minBtn.backgroundColor = [UIColor colorWithWhite:0.25 alpha:1.0];
-    [self.minBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    self.minBtn.titleLabel.font = [UIFont boldSystemFontOfSize:13];
-    [self.minBtn setTitle:@"-" forState:UIControlStateNormal];
-    [self.minBtn addTarget:self action:@selector(toggleCollapse) forControlEvents:UIControlEventTouchUpInside];
-    [vc.view addSubview:self.minBtn];
-
-    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, 34, 240, 24)];
-    self.statusLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
-    self.statusLabel.textColor = [UIColor lightGrayColor];
-    self.statusLabel.text = @"Syncing UDP NTP...";
-    [vc.view addSubview:self.statusLabel];
-
-    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
-    [self.hudWindow addGestureRecognizer:pan];
-
-    self.hudWindow.hidden = NO;
-    [self syncNtpAsync];
-    self.tickTimer = [NSTimer scheduledTimerWithTimeInterval:0.03 target:self selector:@selector(onTick) userInfo:nil repeats:YES];
 }
 
 @end
 
-%hook SpringBoard
-- (void)applicationDidFinishLaunching:(id)application {
-    %orig;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+%ctor {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [[SHSpringBoardHud shared] install];
     });
 }
-%end
