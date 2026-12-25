@@ -7,24 +7,18 @@ on:
 
 jobs:
   build-roothide-deb:
-    runs-on: ubuntu-22.04
+    runs-on: macos-15-intel
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Install RootHide Theos & Linux iOS Toolchain
-        env:
-          DEBIAN_FRONTEND: noninteractive
+      - name: Install RootHide Theos + iOS 16.5 SDK (Native Apple Xcode arm64e ABI)
         run: |
-          export THEOS="$HOME/theos"
-          sudo apt-get update
-          sudo apt-get install -y build-essential fakeroot rsync curl git perl zip unzip xz-utils zstd libarchive-tools libxml2
-          curl -fsSL https://raw.githubusercontent.com/roothide/theos/master/bin/install-theos -o /tmp/install-theos
-          chmod +x /tmp/install-theos
-          yes "" | bash /tmp/install-theos
-          ls -la "$THEOS"
-          ls -la "$THEOS/sdks"
-          ls -la "$THEOS/toolchain/linux/iphone/bin"
+          brew install ldid dpkg
+          git clone --recursive --depth 1 https://github.com/roothide/theos.git "$HOME/theos"
+          mkdir -p "$HOME/theos/sdks"
+          curl -sSL https://github.com/theos/sdks/archive/refs/heads/master.tar.gz | tar -xz -C /tmp
+          cp -R /tmp/sdks-master/iPhoneOS16.5.sdk "$HOME/theos/sdks/"
 
       - name: Build ShopeeHunterRootHide (.deb)
         run: |
