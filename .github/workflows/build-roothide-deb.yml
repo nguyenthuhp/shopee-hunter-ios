@@ -7,26 +7,43 @@ on:
 
 jobs:
   build-roothide-deb:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Install Theos (RootHide scheme) + iOS 16.5 SDK
+      - name: Install dependencies
         run: |
-          git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
+          sudo apt-get update
+          sudo apt-get install -y build-essential fakeroot rsync curl git perl zip unzip xz-utils zstd libtinfo6
+
+      - name: Install RootHide Theos + Linux iOS Toolchain + iOS 16.5 SDK
+        run: |
+          git clone --recursive --depth 1 https://github.com/roothide/theos.git "$HOME/theos"
+          mkdir -p "$HOME/theos/toolchain" "$HOME/theos/sdks"
+
+          # Download latest official Theos Linux iOS cross-compilation toolchain
+          TOOLCHAIN_URL=$(curl -sSL https://api.github.com/repos/theos/theos/releases/latest \
+            | grep -oE 'https://[^"]+iOS-toolchain-linux[^"]+\.tar\.xz' | head -n 1)
+          if [ -z "$TOOLCHAIN_URL" ]; then
+            TOOLCHAIN_URL="https://github.com/sbingner/llvm-project/releases/download/v14.0.0-1/linux-ios-arm64e-clang-toolchain.tar.lzma"
+            curl -sSL "$TOOLCHAIN_URL" -o /tmp/toolchain.tar.lzma
+            mkdir -p "$HOME/theos/toolchain/linux/iphone"
+            tar --lzma -xf /tmp/toolchain.tar.lzma -C "$HOME/theos/toolchain/linux/iphone" --strip-components=1
+          else
+            curl -sSL "$TOOLCHAIN_URL" -o /tmp/toolchain.tar.xz
+            mkdir -p "$HOME/theos/toolchain/linux/iphone"
+            tar -xf /tmp/toolchain.tar.xz -C "$HOME/theos/toolchain/linux/iphone" --strip-components=1
+          fi
+
+          # Download iOS 16.5 SDK
           curl -sSL https://github.com/theos/sdks/archive/refs/heads/master.tar.gz | tar -xz -C /tmp
           cp -R /tmp/sdks-master/iPhoneOS16.5.sdk "$HOME/theos/sdks/"
-          # Install RootHide package scheme support into Theos
-          git clone --depth 1 https://github.com/roothide/theos.git /tmp/roothide-theos || true
-          if [ -f /tmp/roothide-theos/makefiles/package/deb.mk ]; then
-            cp -R /tmp/roothide-theos/makefiles/package/* "$HOME/theos/makefiles/package/" || true
-          fi
-          brew install ldid dpkg
 
       - name: Build ShopeeHunterRootHide (.deb)
         env:
           THEOS: ${{ runner.home }}/theos
+          PATH: ${{ runner.home }}/theos/toolchain/linux/iphone/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
         run: |
           make clean || true
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
