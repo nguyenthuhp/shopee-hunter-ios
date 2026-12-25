@@ -1,0 +1,38 @@
+name: Build iOS 16 RootHide DEB (ShopeeHunter)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-roothide-deb:
+    runs-on: macos-14
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install Theos (RootHide scheme) + iOS 16.5 SDK
+        run: |
+          git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
+          curl -sSL https://github.com/theos/sdks/archive/refs/heads/master.tar.gz | tar -xz -C /tmp
+          cp -R /tmp/sdks-master/iPhoneOS16.5.sdk "$HOME/theos/sdks/"
+          # Install RootHide package scheme support into Theos
+          git clone --depth 1 https://github.com/roothide/theos.git /tmp/roothide-theos || true
+          if [ -f /tmp/roothide-theos/makefiles/package/deb.mk ]; then
+            cp -R /tmp/roothide-theos/makefiles/package/* "$HOME/theos/makefiles/package/" || true
+          fi
+          brew install ldid dpkg
+
+      - name: Build ShopeeHunterRootHide (.deb)
+        env:
+          THEOS: ${{ runner.home }}/theos
+        run: |
+          make clean || true
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
+
+      - name: Upload .deb Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShopeeHunterRootHide-iOS16-deb
+          path: packages/*.deb

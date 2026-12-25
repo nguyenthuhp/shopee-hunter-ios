@@ -1,0 +1,14 @@
+THEOS_PACKAGE_SCHEME = roothide
+ARCHS = arm64 arm64e
+TARGET := iphone:clang:16.5:15.0
+INSTALL_TARGET_PROCESSES = Shopee
+
+include $(THEOS)/makefiles/common.mk
+
+TWEAK_NAME = ShopeeHunterRootHide
+
+ShopeeHunterRootHide_FILES = Tweak.xm
+ShopeeHunterRootHide_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
+ShopeeHunterRootHide_FRAMEWORKS = UIKit Foundation AudioToolbox QuartzCore
+
+include $(THEOS_MAKE_PATH)/tweak.mk

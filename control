@@ -1,0 +1,9 @@
+Package: com.neon.shopeehunter.roothide
+Name: ShopeeHunterRootHide
+Version: 1.0.0
+Architecture: iphoneos-arm64e
+Description: Native iOS 16 RootHide Atomic NTP HUD, 500K SVIP Back-Voucher Sniper & Checkout Price Guard for Shopee VN.
+Maintainer: Neon
+Author: Neon
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000)
