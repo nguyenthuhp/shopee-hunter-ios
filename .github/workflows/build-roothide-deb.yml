@@ -7,29 +7,28 @@ on:
 
 jobs:
   build-roothide-deb:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
 
       - name: Install RootHide Theos & Linux iOS Toolchain
         env:
-          THEOS: ${{ runner.home }}/theos
           DEBIAN_FRONTEND: noninteractive
         run: |
+          export THEOS="$HOME/theos"
           sudo apt-get update
-          sudo apt-get install -y build-essential fakeroot rsync curl git perl zip unzip xz-utils zstd libarchive-tools clang lld
+          sudo apt-get install -y build-essential fakeroot rsync curl git perl zip unzip xz-utils zstd libarchive-tools libxml2
           curl -fsSL https://raw.githubusercontent.com/roothide/theos/master/bin/install-theos -o /tmp/install-theos
           chmod +x /tmp/install-theos
-          yes "" | bash /tmp/install-theos || true
-          ls -la "$HOME/theos" || true
-          ls -la "$HOME/theos/sdks" || true
-          ls -la "$HOME/theos/toolchain/linux/iphone/bin" || true
+          yes "" | bash /tmp/install-theos
+          ls -la "$THEOS"
+          ls -la "$THEOS/sdks"
+          ls -la "$THEOS/toolchain/linux/iphone/bin"
 
       - name: Build ShopeeHunterRootHide (.deb)
-        env:
-          THEOS: ${{ runner.home }}/theos
         run: |
+          export THEOS="$HOME/theos"
           make clean || true
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
           ls -la packages/
